@@ -15,6 +15,9 @@ _WECHAT_EXE_NAMES = frozenset({'wechat.exe', 'weixin.exe', 'wechatappex.exe'})
 
 def is_wechat_running():
     """Fast, zero-subprocess check for whether desktop WeChat is running on Windows."""
+    import wx_mac
+    if wx_mac.is_mac():
+        return wx_mac.is_wechat_running()
     if not sys.platform.startswith('win'):
         return None
     try:
@@ -98,6 +101,9 @@ def _is_local_port_open(url: str, timeout: float = 0.2) -> bool:
 
 def probe_channels_status(cfg: dict, *, timeout: float = 0.8) -> dict:
     """Single authoritative fast probe shared by /api/health and /api/library/connection."""
+    import wx_mac
+    if wx_mac.is_mac():
+        return wx_mac.probe_channels_status(cfg, timeout=timeout)
     wx_api = str((cfg or {}).get('wx_api') or 'http://127.0.0.1:2026').rstrip('/')
     headers = {'X-Local-Auth': (cfg or {}).get('wx_token', '')}
     wechat_running = is_wechat_running()

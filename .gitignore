@@ -69,3 +69,7 @@ _gen_batch_json.py
 _run_analyze_batch.py
 _run_extract.py
 _prewarm_funasr.py
+
+# macOS local build artifacts
+.venv-mac/
+packaging/icon.icns

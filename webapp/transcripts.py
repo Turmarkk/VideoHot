@@ -65,6 +65,31 @@ def lowest_douyin_videos(raw):
 
 
 def download_channels(item, account, raw, cfg, progress):
+    # macOS has no wx_channel helper; the bundled wx_channels_download engine
+    # downloads/decrypts the same ChannelsObject through its task API.
+    import wx_mac
+    if wx_mac.is_mac():
+        low_spec = lowest_channels_spec(raw)
+        fmt = str((low_spec or {}).get('fileFormat') or '')
+        specs = [fmt, ''] if fmt else ['']
+        last_error = None
+        for idx, spec in enumerate(specs):
+            try:
+                return wx_mac.download_video(
+                    cfg, raw, item, spec=spec, progress=progress)
+            except wx_mac.RateLimited as exc:
+                raise ValueError(str(exc)) from exc
+            except wx_mac.NotConnected as exc:
+                raise ValueError(str(exc)) from exc
+            except wx_mac.HelperOffline as exc:
+                raise ValueError('无法连接视频号助手，请确认电脑微信已打开「视频号」窗口。') from exc
+            except ValueError as exc:
+                last_error = exc
+                if idx + 1 < len(specs):
+                    progress('省流规格下载失败，回退默认清晰度重试')
+                    continue
+                raise
+        raise last_error or ValueError('视频号下载失败')
     root = cfg['wx_download'].rstrip('/')
     headers = {'X-Local-Auth':cfg.get('wx_token','')}
     record_url = root + '/api/downloads/' + quote(str(item['id']), safe='')

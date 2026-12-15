@@ -42,6 +42,10 @@ def save_radar_settings(accounts_mod, *, enabled=None, default_interval=None, we
 
 def _sync_wx_native_radar(accounts_mod, account: dict, enabled: bool, interval_minutes: int) -> bool:
     """Best-effort mirror of Channels radar rule into wx_channel /api/v1/radar/targets."""
+    # Native radar sync is a wx_channel (Windows) feature; the macOS engine has no equivalent.
+    import wx_mac
+    if wx_mac.is_mac():
+        return False
     if not account or account.get('platform') != 'channels':
         return False
     if not accounts_mod.wx_helper_listening():

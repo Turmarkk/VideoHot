@@ -30,6 +30,7 @@ import media_store
 import app_paths
 import providers
 import radar_scheduler
+import wx_mac
 from library_assets import Assets
 from library_db import initialize, media_metadata, packed
 from sync_policy import PagePolicy
@@ -123,7 +124,12 @@ def list_categories(db) -> list[dict]:
 def settings():
     with connect() as db:
         result = {r['key']: r['value'] for r in db.execute('SELECT * FROM settings')}
-    return {'wx_api': 'http://127.0.0.1:2026', 'wx_download': 'http://127.0.0.1:2025', **result}
+    merged = {'wx_api': 'http://127.0.0.1:2026', 'wx_download': 'http://127.0.0.1:2025', **result}
+    if wx_mac.is_mac():
+        # wx_channels_download's injected page hardcodes ws://127.0.0.1:2022/ws/channels
+        # (its API default), so the macOS helper always listens on 2022.
+        merged['wx_api'] = wx_mac.DEFAULT_WX_API
+    return merged
 
 
 def local_url(value):
@@ -175,6 +181,12 @@ def _ensure_wx_runtime_config(exe: Path) -> Path:
 
 
 def _popen_wx_helper():
+    if wx_mac.is_mac():
+        # macOS: launch wx_channels_download with admin rights (local CA + system proxy).
+        try:
+            return wx_mac.popen_helper(settings())
+        except Exception:
+            return False
     exe = WX_HELPER if WX_HELPER.exists() else app_paths.resolve_wx_helper()
     if not exe.exists():
         return False
@@ -227,7 +239,7 @@ def trigger_wx_helper_async(*, force: bool = False, only_if_wechat_running: bool
     def _boot():
         global _WX_STARTING
         try:
-            ensure_wx_helper(wait=15)
+            ensure_wx_helper(wait=120 if wx_mac.is_mac() else 15)
         except Exception:
             pass
         finally:
@@ -244,17 +256,30 @@ def ensure_wx_helper(wait=30):
             try:
                 cfg = settings()
                 status = requests.get(local_url(cfg['wx_api']) + '/api/channels/status',
-                    headers={'X-Local-Auth':cfg.get('wx_token','')},timeout=3).json().get('data',{})
-                if status.get('runtime',{}).get('injection',{}).get('started'):
+                    headers={'X-Local-Auth':cfg.get('wx_token','')},timeout=3).json()
+                if wx_mac.is_mac():
+                    # Engine status: {code:0, data:{available:bool}}; no client means
+                    # the WeChat Channels page is not open yet, not that the helper is down.
+                    return wx_mac.status_ready_payload(status)
+                if status.get('data',{}).get('runtime',{}).get('injection',{}).get('started'):
                     return True
-            except (requests.RequestException, ValueError):
+            except (requests.RequestException, ValueError, AttributeError):
                 return False
-        if not _popen_wx_helper():
+            if not wx_mac.is_mac():
+                # Windows helper may be listening while its injection is not ready yet.
+                if not _popen_wx_helper():
+                    return False
+        elif not _popen_wx_helper():
             return False
-        deadline = time.time() + wait
+        effective_wait = max(wait, 90) if wx_mac.is_mac() else wait
+        deadline = time.time() + effective_wait
         while time.time() < deadline:
             if wx_helper_listening():
                 return True
+            if wx_mac.is_mac() and wx_mac.launch_exited():
+                # Either the authorization dialog was cancelled/denied or the
+                # engine printed a startup error and quit; stop waiting early.
+                return wx_helper_listening()
             time.sleep(0.4)
         return wx_helper_listening()
 
@@ -280,8 +305,70 @@ def _wx_ready_clients(cfg=None):
         return 0
 
 
+def _wx_mac_request(cfg, path, params=None):
+    """Translate one wx_channel-style GET onto the macOS helper, with one reconnect retry."""
+    first = True
+    while True:
+        try:
+            return wx_mac.wx_get(cfg, path, params)
+        except wx_mac.RateLimited as exc:
+            raise FeedRateLimit(str(exc)) from exc
+        except wx_mac.NotConnected as exc:
+            raise ValueError(str(exc)) from exc
+        except wx_mac.HelperOffline as exc:
+            if not first:
+                if wx_helper_listening():
+                    raise ValueError(wx_mac.NOT_CONNECTED_MESSAGE) from exc
+                raise ValueError(wx_mac.OFFLINE_MESSAGE) from exc
+            first = False
+            if not wx_helper_listening():
+                ensure_wx_helper()
+
+
+def wx_post(path, body, timeout=90):
+    """POST JSON to the video Channels helper using the wx_channel-style contract."""
+    cfg = settings()
+    if wx_mac.is_mac():
+        first = True
+        while True:
+            try:
+                return wx_mac.wx_post(cfg, path, body, timeout=timeout)
+            except wx_mac.RateLimited as exc:
+                raise FeedRateLimit(str(exc)) from exc
+            except wx_mac.NotConnected as exc:
+                raise ValueError(str(exc)) from exc
+            except wx_mac.HelperOffline as exc:
+                if not first:
+                    raise ValueError('无法连接微信视频号助手，请确认电脑微信已打开「视频号」窗口。') from exc
+                first = False
+                if not wx_helper_listening():
+                    ensure_wx_helper()
+    base = local_url(cfg['wx_api'])
+    headers = {'X-Local-Auth': cfg.get('wx_token', ''), 'Content-Type': 'application/json'}
+    try:
+        r = requests.post(base + path, json=body, headers=headers, timeout=timeout)
+    except requests.RequestException:
+        if not wx_helper_listening():
+            ensure_wx_helper()
+        try:
+            r = requests.post(base + path, json=body, headers=headers, timeout=timeout)
+        except requests.RequestException as exc:
+            raise ValueError('无法连接微信视频号助手，请确认电脑微信已打开「视频号」窗口。') from exc
+    data = r.json() if r.content else {}
+    if r.status_code >= 400 or (isinstance(data, dict) and data.get('code', 0) != 0):
+        msg = data.get('message') or data.get('msg') or data.get('error') or f'助手返回 {r.status_code}'
+        raise ValueError(str(msg))
+    payload = data.get('data', data) if isinstance(data, dict) else {}
+    if isinstance(payload, dict) and isinstance(payload.get('data'), dict):
+        payload = payload['data']
+    return payload
+
+
 def wx(path, params=None):
     cfg = settings()
+    if wx_mac.is_mac():
+        return _wx_mac_request(cfg, path, params)
+
     def call():
         r = requests.get(local_url(cfg['wx_api']) + path, params=params,
                          headers={'X-Local-Auth': cfg.get('wx_token', '')}, timeout=45)
@@ -923,7 +1010,9 @@ def register(app, load_config, notes, llm, vca):
             if start_mode in ('1', 'true', 'yes'):
                 starting = trigger_wx_helper_async(force=True)
             elif start_mode == 'auto':
-                starting = trigger_wx_helper_async(force=False, only_if_wechat_running=True)
+                # macOS needs an admin password dialog to start the helper, so never
+                # pop it implicitly from background polling; wait for "检查视频号连接".
+                starting = False if wx_mac.is_mac() else trigger_wx_helper_async(force=False, only_if_wechat_running=True)
             else:
                 starting = is_wx_helper_starting()
             if starting:

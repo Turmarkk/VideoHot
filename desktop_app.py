@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
-"""Native Windows desktop client + system tray launcher for VideoHot.
+"""Native desktop client + system tray launcher for VideoHot (Windows & macOS).
 
+Windows:
 - Opens a frameless Edge WebView2 desktop window (via pywebview) with unified
   Orca-style integrated titlebar, native Windows 11 rounded corners, Aero Snap
   dragging, and 8-direction native edge resizing.
 - Minimizes cleanly to the Windows system tray (via pystray) so radar/ASR jobs
   keep running in the background.
+
+macOS:
+- Opens a standard Cocoa window (native traffic lights + title bar) hosting a
+  WKWebView via pywebview; the in-page titlebar becomes a pure toolbar and the
+  custom Windows window buttons / resize grips are hidden by CSS (`is-mac-app`).
+- Closing the window quits the app cleanly (no system tray on macOS).
+
 - Single-instance guard brings the existing window to front instead of colliding.
 - Supports `--douyin-worker` / `--yt-dlp-worker` sub-modes so frozen PyInstaller
   builds can run Douyin sync and Bilibili/YouTube downloads without a separate
@@ -17,6 +25,7 @@ import ctypes
 from ctypes import wintypes
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -157,13 +166,33 @@ def _set_win11_corners(hwnd: int, rounded: bool = True) -> None:
         pass
 
 
+_SINGLE_INSTANCE_FH = None  # keep the POSIX lock file handle alive for the process lifetime
+
+
 def _acquire_single_instance_mutex(name: str = "Local\\VideoHotSingleInstance"):
-    if not sys.platform.startswith("win"):
+    if sys.platform.startswith("win"):
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.CreateMutexW(None, False, name)
+        already_exists = kernel32.GetLastError() == 183  # ERROR_ALREADY_EXISTS
+        return handle, already_exists
+    # POSIX (macOS / Linux): advisory lock on a temp file held until process exit
+    global _SINGLE_INSTANCE_FH
+    try:
+        import fcntl
+        import tempfile
+
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", name.replace("\\", "_"))
+        lock_path = Path(tempfile.gettempdir()) / f"{safe}.lock"
+        fh = open(lock_path, "a+")
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            fh.close()
+            return None, True
+        _SINGLE_INSTANCE_FH = fh
+        return fh, False
+    except Exception:
         return None, False
-    kernel32 = ctypes.windll.kernel32
-    handle = kernel32.CreateMutexW(None, False, name)
-    already_exists = kernel32.GetLastError() == 183  # ERROR_ALREADY_EXISTS
-    return handle, already_exists
 
 
 def _ping_existing_instance(port: int) -> bool:
@@ -278,6 +307,25 @@ def _primary_work_area_and_scale() -> tuple[int, int, int, int, float]:
         except Exception:
             pass
         return 0, 0, 1920, 1040, scale
+    if sys.platform == "darwin":
+        # macOS uses logical points; convert Cocoa's bottom-left visibleFrame to top-left coords.
+        try:
+            from AppKit import NSScreen
+
+            screen = NSScreen.mainScreen()
+            full = screen.frame()
+            vf = screen.visibleFrame()
+            top = int(round(full.size.height - (vf.origin.y + vf.size.height)))
+            return (
+                int(round(vf.origin.x)),
+                top,
+                max(800, int(round(vf.size.width))),
+                max(600, int(round(vf.size.height))),
+                1.0,
+            )
+        except Exception:
+            pass
+        return 0, 0, 1440, 900, 1.0
     return 0, 0, 1600, 960, 1.0
 
 
@@ -394,6 +442,14 @@ def _save_window_state(path: Path, payload: dict) -> None:
 
 def _launch_edge_app_fallback(url: str) -> bool:
     """Launch frameless Chromium/Edge app window if pywebview is unavailable."""
+    if sys.platform == "darwin":
+        for app in ("Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"):
+            app_path = Path("/Applications") / f"{app}.app"
+            if app_path.is_dir():
+                subprocess.Popen(["open", "-na", str(app_path), "--args", f"--app={url}"])
+                return True
+        webbrowser.open(url)
+        return False
     candidates = [
         shutil.which("msedge"),
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -474,7 +530,22 @@ class _DesktopWindowApi:
     def is_desktop(self) -> bool:
         return True
 
+    def get_platform(self) -> str:
+        """Lets the frontend distinguish Windows (custom frameless chrome) from macOS (native titlebar)."""
+        if sys.platform == "darwin":
+            return "darwin"
+        if sys.platform.startswith("win"):
+            return "win32"
+        return sys.platform or "linux"
+
     def is_maximized(self) -> bool:
+        if sys.platform == "darwin":
+            win = self._state.get("window")
+            native = getattr(win, "native", None) if win is not None else None
+            try:
+                return bool(native.isZoomed()) if native is not None else False
+            except Exception:
+                return False
         if not sys.platform.startswith("win"):
             return False
 
@@ -499,6 +570,9 @@ class _DesktopWindowApi:
         return False
 
     def toggle_maximize(self) -> bool:
+        if sys.platform == "darwin":
+            # macOS uses the native green zoom button; JS window controls are hidden.
+            return False
         if not sys.platform.startswith("win"):
             win = self._state.get("window")
             if win is not None:
@@ -575,6 +649,35 @@ class _DesktopWindowApi:
         return self._begin_invoke(_do)
 
     def set_theme(self, theme: str) -> bool:
+        if sys.platform == "darwin":
+            is_light = str(theme).lower() == "light"
+            color_hex = "#f5f7fb" if is_light else "#090b10"
+            try:
+                r = int(color_hex[1:3], 16) / 255.0
+                g = int(color_hex[3:5], 16) / 255.0
+                b = int(color_hex[5:7], 16) / 255.0
+                win = self._state.get("window")
+                native = getattr(win, "native", None) if win is not None else None
+                if native is None:
+                    return False
+                from AppKit import NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSColor
+                from PyObjCTools import AppHelper
+
+                color = NSColor.colorWithSRGBRed_green_blue_alpha_(r, g, b, 1.0)
+                # Match the native titlebar / traffic-light appearance to the in-page theme.
+                appearance = NSAppearance.appearanceNamed_(
+                    NSAppearanceNameAqua if is_light else NSAppearanceNameDarkAqua
+                )
+
+                def _apply():
+                    native.setBackgroundColor_(color)
+                    if appearance is not None:
+                        native.setAppearance_(appearance)
+
+                AppHelper.callAfter(_apply)
+                return True
+            except Exception:
+                return False
         if not sys.platform.startswith("win"):
             return False
         color_hex = "#f5f7fb" if str(theme).lower() == "light" else "#090b10"
@@ -591,6 +694,7 @@ class _DesktopWindowApi:
 
 
 def main() -> int:
+    is_mac = sys.platform == "darwin"
     preferred_port = int(os.environ.get("VCA_PORT", "7800"))
     mutex_name = os.environ.get("VCA_MUTEX_NAME", "Local\\VideoHotSingleInstance")
     _mutex, already_running = _acquire_single_instance_mutex(mutex_name)
@@ -680,37 +784,43 @@ def main() -> int:
 
     # Warm up WeChat Channels helper in background only if desktop WeChat is already open
     # so users don't get hit with an unnecessary UAC prompt on launch when WeChat isn't running.
+    # On macOS starting the helper needs an admin password dialog, so only start it on demand
+    # (settings -> 检查视频号连接, or when a Channels sync/search needs it).
     try:
-        import accounts as _accounts
-        _accounts.trigger_wx_helper_async(force=False, only_if_wechat_running=True)
+        if not is_mac:
+            import accounts as _accounts
+            _accounts.trigger_wx_helper_async(force=False, only_if_wechat_running=True)
     except Exception:
         pass
 
-    # Start Windows System Tray icon if pystray + Pillow are available
+    # Start Windows System Tray icon if pystray + Pillow are available.
+    # On macOS pystray would compete with pywebview for the main run loop, so the app
+    # uses the standard macOS behaviour instead: closing the window quits cleanly.
     tray_ready = False
-    try:
-        import pystray
+    if not is_mac:
+        try:
+            import pystray
 
-        menu = pystray.Menu(
-            pystray.MenuItem("打开主窗口", lambda icon, item: show_window(), default=True),
-            pystray.MenuItem("在浏览器中打开", lambda icon, item: webbrowser.open(base_url)),
-            pystray.MenuItem("打开数据目录", lambda icon, item: _open_folder(app_paths.data_dir())),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem(f"退出 {APP_NAME}", lambda icon, item: shutdown_all()),
-        )
-        tray_icon = pystray.Icon(
-            "videohot",
-            _load_tray_image(),
-            f"{APP_DISPLAY_NAME} v{APP_VERSION}",
-            menu,
-        )
-        state["tray"] = tray_icon
-        threading.Thread(target=tray_icon.run, name="vca-tray", daemon=True).start()
-        tray_ready = True
-        state["tray_ready"] = True
-    except Exception:
-        tray_ready = False
-        state["tray_ready"] = False
+            menu = pystray.Menu(
+                pystray.MenuItem("打开主窗口", lambda icon, item: show_window(), default=True),
+                pystray.MenuItem("在浏览器中打开", lambda icon, item: webbrowser.open(base_url)),
+                pystray.MenuItem("打开数据目录", lambda icon, item: _open_folder(app_paths.data_dir())),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem(f"退出 {APP_NAME}", lambda icon, item: shutdown_all()),
+            )
+            tray_icon = pystray.Icon(
+                "videohot",
+                _load_tray_image(),
+                f"{APP_DISPLAY_NAME} v{APP_VERSION}",
+                menu,
+            )
+            state["tray"] = tray_icon
+            threading.Thread(target=tray_icon.run, name="vca-tray", daemon=True).start()
+            tray_ready = True
+            state["tray_ready"] = True
+        except Exception:
+            tray_ready = False
+            state["tray_ready"] = False
 
     # Prefer native frameless Edge WebView2 desktop window via pywebview
     use_browser_only = "--browser" in sys.argv or os.environ.get("VCA_BROWSER_MODE") == "1"
@@ -768,21 +878,23 @@ def main() -> int:
                     save_timer["t"] = t
                     t.start()
 
-            win = webview.create_window(
-                APP_DISPLAY_NAME,
-                base_url,
-                x=geom["x"],
-                y=geom["y"],
+            win_kwargs = dict(
                 width=geom["width"],
                 height=geom["height"],
                 min_size=(geom["min_width"], geom["min_height"]),
-                frameless=True,
                 easy_drag=False,
                 shadow=True,
                 text_select=True,
                 background_color="#090b10",
                 js_api=window_api,
             )
+            if is_mac:
+                # macOS keeps the native titlebar (traffic lights + drag + resize); the
+                # in-page titlebar turns into a plain toolbar via the `is-mac-app` class.
+                win_kwargs["frameless"] = False
+            else:
+                win_kwargs.update(x=geom["x"], y=geom["y"], frameless=True)
+            win = webview.create_window(APP_DISPLAY_NAME, base_url, **win_kwargs)
             state["window"] = win
 
             def on_shown():
@@ -833,11 +945,12 @@ def main() -> int:
                 return True
 
             win.events.shown += on_shown
-            win.events.resized += _schedule_save_bounds
-            win.events.moved += _schedule_save_bounds
-            win.events.maximized += on_maximized
-            win.events.restored += on_restored
             win.events.closing += on_closing
+            if not is_mac:
+                win.events.resized += _schedule_save_bounds
+                win.events.moved += _schedule_save_bounds
+                win.events.maximized += on_maximized
+                win.events.restored += on_restored
             gui_backend = "edgechromium" if sys.platform.startswith("win") else None
             storage_path = app_paths.data_dir() / "webview-cache"
             storage_path.mkdir(parents=True, exist_ok=True)

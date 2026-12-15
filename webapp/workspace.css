@@ -5793,6 +5793,19 @@ html.is-desktop-app:not(.is-maximized)[data-theme="light"] body::after {
   border-color: rgba(15, 23, 42, 0.12);
 }
 
+/* macOS desktop client: native titlebar provides traffic lights, drag & resize */
+html.is-desktop-app.is-mac-app .win-controls {
+  display: none;
+}
+
+html.is-desktop-app.is-mac-app:not(.is-maximized) .win-resize-edges {
+  display: none;
+}
+
+html.is-desktop-app.is-mac-app:not(.is-maximized) body::after {
+  display: none;
+}
+
 /* ==========================================================================
    Comprehensive Light & Dark Contrast Polish (Ceramic Daylight / Obsidian)
    ========================================================================== */

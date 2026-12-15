@@ -77,7 +77,12 @@ def data_dir() -> Path:
 
 def runtime_roots() -> list[Path]:
     roots = []
-    for candidate in (exe_dir() / "runtime", app_root() / "runtime"):
+    candidates = [exe_dir() / "runtime", app_root() / "runtime"]
+    if is_frozen() and sys.platform == "darwin":
+        # In a macOS .app bundle Contents/MacOS is reserved for code; runtime tools
+        # (node, ffmpeg, local-asr, models) live under Contents/Resources instead.
+        candidates.append(exe_dir().parent / "Resources" / "runtime")
+    for candidate in candidates:
         if candidate.is_dir() and candidate not in roots:
             roots.append(candidate)
     return roots
@@ -124,6 +129,23 @@ def resolve_models_dir() -> Path:
 
 
 def resolve_wx_helper() -> Path:
+    if sys.platform == "darwin":
+        # macOS engine is wx_channels_download (ltaoo/wx_channels_download);
+        # wx_channel.exe itself is Windows-only.
+        override = os.environ.get("VCA_WX_MAC_HELPER", "").strip()
+        if override:
+            return Path(override).expanduser().resolve()
+        exe_name = "wx_video_download"
+        for rt in runtime_roots():
+            for sub in ("wx_mac", "wx_channel"):
+                cand = rt / sub / exe_name
+                if cand.is_file():
+                    return cand
+        tools = app_root() / "tools"
+        for cand in (tools / "wx_mac" / exe_name, tools / "wx_channel" / exe_name):
+            if cand.is_file():
+                return cand
+        return tools / "wx_mac" / exe_name
     exe_name = "wx_channel.exe" if sys.platform.startswith("win") else "wx_channel"
     for rt in runtime_roots():
         for cand in (rt / "wx_channel" / exe_name, rt / "wx_channel" / "app" / exe_name):
@@ -172,7 +194,8 @@ def wx_downloads_dir() -> Path:
     custom = custom_media_dir()
     if custom is not None:
         return custom / "wx-downloads"
-    if is_frozen():
+    if is_frozen() or sys.platform == "darwin":
+        # macOS helper runs from the app bundle; never write downloads inside it.
         return data_dir() / "wx-downloads"
     helper_dir = resolve_wx_helper().parent
     if helper_dir.is_dir():

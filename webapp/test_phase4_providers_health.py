@@ -99,6 +99,9 @@ class PhaseFourTests(unittest.TestCase):
     def test_probe_channels_status_fast_and_consistent(self):
         import time
         from providers.channels import probe_channels_status
+        # This test pins the Windows wx_channel contract.
+        patcher = mock.patch('wx_mac.is_mac', return_value=False)
+        patcher.start(); self.addCleanup(patcher.stop)
 
         # 1) Closed port + WeChat not running: fast non-blocking return
         with mock.patch('providers.channels._is_local_port_open', return_value=False), \
@@ -154,6 +157,9 @@ class PhaseFourTests(unittest.TestCase):
 
     def test_api_library_connection_returns_health_item_without_blocking(self):
         import accounts
+        # Pins the Windows-probe contract; macOS routes probe_channels_status to wx_mac.
+        patcher = mock.patch('wx_mac.is_mac', return_value=False)
+        patcher.start(); self.addCleanup(patcher.stop)
 
         with mock.patch('providers.channels._is_local_port_open', return_value=False), \
              mock.patch('providers.channels.is_wechat_running', return_value=False), \

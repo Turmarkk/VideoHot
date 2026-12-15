@@ -5,8 +5,6 @@ import re
 import time
 from datetime import datetime
 
-import requests
-
 import analytics
 from library_db import media_metadata, packed
 
@@ -407,27 +405,8 @@ def adopt_discovered_video(accounts_mod, payload: dict, category: str = '黑马�
 
 
 def _wx_post(accounts_mod, path: str, body: dict, timeout: int = 90) -> dict:
-    """POST JSON directly to local wx_channel helper with identical auth & error handling."""
-    cfg = accounts_mod.settings()
-    base = cfg['wx_api'].rstrip('/')
-    headers = {'X-Local-Auth': cfg.get('wx_token', ''), 'Content-Type': 'application/json'}
-    try:
-        r = requests.post(base + path, json=body, headers=headers, timeout=timeout)
-    except requests.RequestException:
-        if not accounts_mod.wx_helper_listening():
-            accounts_mod.ensure_wx_helper()
-        try:
-            r = requests.post(base + path, json=body, headers=headers, timeout=timeout)
-        except requests.RequestException as exc:
-            raise ValueError('无法连接微信视频号助手，请确认电脑微信已打开「视频号」窗口。') from exc
-    data = r.json() if r.content else {}
-    if r.status_code >= 400 or (isinstance(data, dict) and data.get('code', 0) != 0):
-        msg = data.get('message') or data.get('msg') or data.get('error') or f'助手返回 {r.status_code}'
-        raise ValueError(str(msg))
-    payload = data.get('data', data) if isinstance(data, dict) else {}
-    if isinstance(payload, dict) and isinstance(payload.get('data'), dict):
-        payload = payload['data']
-    return payload
+    """POST JSON to the local Channels helper (platform-neutral; see accounts.wx_post)."""
+    return accounts_mod.wx_post(path, body, timeout=timeout)
 
 
 def resolve_and_ingest_sph(accounts_mod, raw_text: str, *, category: str = '手机随手收',

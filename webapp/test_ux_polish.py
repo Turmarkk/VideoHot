@@ -53,6 +53,8 @@ class UxPolishBackendTests(unittest.TestCase):
 
     def test_wx_busy_when_client_connected_raises_rate_limit_for_retry(self):
         resp_503 = SimpleNamespace(status_code=503, json=lambda: {'message': 'busy'})
+        patcher = mock.patch('wx_mac.is_mac', return_value=False)
+        patcher.start(); self.addCleanup(patcher.stop)
         with mock.patch.object(accounts.requests, 'get', return_value=resp_503), \
              mock.patch.object(accounts, '_wx_ready_clients', return_value=1):
             with self.assertRaises(accounts.FeedRateLimit):

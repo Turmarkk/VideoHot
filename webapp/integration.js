@@ -1640,6 +1640,12 @@ $('accountForm').onsubmit=async e=>{
       apiBridge.set_theme?.(theme);
     } catch {}
     try {
+      Promise.resolve(apiBridge.get_platform?.()).then((platformName) => {
+        if (platformName !== 'darwin') return;
+        document.documentElement.classList.add('is-mac-app');
+      }).catch(() => {});
+    } catch {}
+    try {
       Promise.resolve(apiBridge.is_maximized?.()).then(v => updateMaxUI(!!v)).catch(() => {});
     } catch {}
     return true;

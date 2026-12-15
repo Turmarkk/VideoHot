@@ -818,6 +818,7 @@ def api_app_info():
         portable=app_paths.is_portable_mode(),
         data_dir=str(app_paths.data_dir()),
         port=PORT,
+        platform=sys.platform,
     )
 
 
@@ -1860,8 +1861,11 @@ if __name__ == "__main__":
     print("  关闭： 在此窗口按 Ctrl+C")
     print("=" * 56)
     vca_batch.ensure_ffmpeg()
-    print("  视频号助手：正在后台启动（电脑微信需已登录）")
-    threading.Thread(target=accounts.ensure_wx_helper, daemon=True).start()
+    if sys.platform == "darwin":
+        print("  视频号助手：macOS 上按需启动（连接与设置 → 检查视频号连接）")
+    else:
+        print("  视频号助手：正在后台启动（电脑微信需已登录）")
+        threading.Thread(target=accounts.ensure_wx_helper, daemon=True).start()
     if hasattr(app, "_vca_start_radar"):
         app._vca_start_radar()
     threading.Thread(target=open_browser, daemon=True).start()

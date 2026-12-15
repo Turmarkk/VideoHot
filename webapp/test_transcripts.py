@@ -34,7 +34,8 @@ class TranscriptTests(unittest.TestCase):
             video = Path(root)/'video.mp4'
             video.write_bytes(b'test fixture')
             record = {'videoId':'123','status':'completed','filePath':str(video)}
-            with patch('transcripts.requests.get',return_value=response({'data':record})) as get, \
+            with patch('wx_mac.is_mac', return_value=False), \
+                    patch('transcripts.requests.get',return_value=response({'data':record})) as get, \
                     patch('transcripts.requests.post') as post:
                 path=download_channels({'id':'123'}, {}, {}, {'wx_download':'http://127.0.0.1:2025'}, Mock())
                 self.assertEqual(path,video)
@@ -49,7 +50,8 @@ class TranscriptTests(unittest.TestCase):
                        response({'data':{'currentTask':{'videoId':'123','progress':37,'totalMB':10,'downloadedMB':3.7}}}),
                        response({'data':{'videoId':'123','status':'completed','filePath':str(video)}})]
             progress=Mock()
-            with patch('transcripts.requests.get',side_effect=responses), \
+            with patch('wx_mac.is_mac', return_value=False), \
+                    patch('transcripts.requests.get',side_effect=responses), \
                     patch('transcripts.requests.post',return_value=response({'success':True})),patch('transcripts.time.sleep'):
                 path=download_channels({'id':'123','title':'标题'},{'name':'账号'},
                     {'objectDesc':{'media':[{'url':'https://video.qq.com/test'}]}},
@@ -59,7 +61,8 @@ class TranscriptTests(unittest.TestCase):
             progress.assert_any_call('视频下载完成',100)
 
     def test_download_failure_does_not_wait_ten_minutes(self):
-        with patch('transcripts.requests.get',side_effect=[response({},404),response({'data':{
+        with patch('wx_mac.is_mac', return_value=False), \
+                patch('transcripts.requests.get',side_effect=[response({},404),response({'data':{
                 'videoId':'123','status':'failed','errorMessage':'链接过期'}})]), \
                 patch('transcripts.requests.post',return_value=response({'success':True})), \
                 patch('transcripts.time.sleep') as sleep:
