@@ -76,6 +76,25 @@ class WeChatFinderTests(unittest.TestCase):
         self.assertEqual(path.read_text(encoding='utf-8'), text)
         self.assertFalse(path.with_name(path.name + wechat_finder.BACKUP_SUFFIX).exists())
 
+    def test_macos_config_root_uses_wechat_container(self):
+        with mock.patch.object(wechat_finder.sys, 'platform', 'darwin'):
+            root = wechat_finder.config_root()
+        self.assertEqual(root, Path.home() / wechat_finder._MAC_CONFIG_ROOT)
+        self.assertEqual(root.parts[-3:], ('app_data', 'radium', 'users'))
+
+    def test_macos_personal_wechat_running_uses_pgrep(self):
+        with mock.patch.object(wechat_finder.sys, 'platform', 'darwin'):
+            running = mock.Mock(returncode=0)
+            stopped = mock.Mock(returncode=1)
+            with mock.patch('wechat_finder.subprocess.run', side_effect=[stopped, running]) as run:
+                self.assertTrue(wechat_finder.personal_wechat_running())
+            self.assertEqual([c.args[0] for c in run.call_args_list],
+                             [['/usr/bin/pgrep', '-x', 'WeChat'], ['/usr/bin/pgrep', '-x', 'WeChatAppEx']])
+            with mock.patch('wechat_finder.subprocess.run', side_effect=[stopped, stopped]):
+                self.assertFalse(wechat_finder.personal_wechat_running())
+            with mock.patch('wechat_finder.subprocess.run', side_effect=OSError):
+                self.assertIsNone(wechat_finder.personal_wechat_running())
+
 
 class FinderConnectionHintTests(unittest.TestCase):
     def probe(self, client_list, finder):
