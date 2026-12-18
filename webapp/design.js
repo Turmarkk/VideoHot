@@ -1,5 +1,6 @@
 /* Small shared UI layer. Original form controls remain the source of truth. */
 (() => {
+  const isPopoverOpen=el=>{try{return el.matches(':popover-open')}catch(e){return el.__vhOpen===true}};
   const paths = {
     accounts:'<rect x="3" y="3" width="5" height="5" rx="1.3"/><rect x="12" y="3" width="5" height="5" rx="1.3"/><rect x="3" y="12" width="5" height="5" rx="1.3"/><rect x="12" y="12" width="5" height="5" rx="1.3"/>',
     tasks:'<path d="M5 3h10a1 1 0 0 1 1 1v13H4V4a1 1 0 0 1 1-1Z"/><path d="m7 8 1 1 2-2m2 1h1m-6 5h6"/>',
@@ -115,7 +116,7 @@
       trigger.setAttribute('aria-label',label);menu.setAttribute('aria-label',label);
       if(trigger.disabled!==select.disabled)trigger.disabled=select.disabled;
     }
-    function hide(focus=false){if(menu.matches(':popover-open'))menu.hidePopover();if(focus&&trigger.isConnected)trigger.focus()}
+    function hide(focus=false){if(isPopoverOpen(menu))menu.hidePopover();menu.__vhOpen=false;if(focus&&trigger.isConnected)trigger.focus()}
     function show(){
       if(trigger.disabled)return;
       if(openMenu&&openMenu!==menu)openMenu.hidePopover();
@@ -126,7 +127,7 @@
         item.onclick=()=>{select.value=option.value;select.dispatchEvent(new Event('input',{bubbles:true}));select.dispatchEvent(new Event('change',{bubbles:true}));sync();hide(true)};
         menu.append(item);
       });
-      menu.showPopover();openMenu=menu;trigger.setAttribute('aria-expanded','true');
+      menu.showPopover();menu.__vhOpen=true;openMenu=menu;trigger.setAttribute('aria-expanded','true');
       const r=trigger.getBoundingClientRect();openAnchor={element:trigger,left:r.left,top:r.top};
       const width=Math.min(Math.max(r.width,190),innerWidth-24);
       menu.style.width=`${width}px`;menu.style.left=`${Math.max(12,Math.min(r.left,innerWidth-width-12))}px`;
@@ -135,9 +136,9 @@
       (menu.querySelector('[aria-selected=true]:not(:disabled)')||menu.querySelector('button:not(:disabled)'))?.focus({preventScroll:true});
     }
     let wasOpenOnPointerDown=false;
-    trigger.onpointerdown=()=>{wasOpenOnPointerDown=menu.matches(':popover-open')};
-    trigger.onclick=()=>{if(wasOpenOnPointerDown){wasOpenOnPointerDown=false;hide();return}menu.matches(':popover-open')?hide():show()};
-    trigger.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')wasOpenOnPointerDown=menu.matches(':popover-open');if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();show();const items=[...menu.querySelectorAll('button:not(:disabled)')];if(e.key==='Home')items[0]?.focus();if(e.key==='End')items.at(-1)?.focus()}};
+    trigger.onpointerdown=()=>{wasOpenOnPointerDown=isPopoverOpen(menu)};
+    trigger.onclick=()=>{if(wasOpenOnPointerDown){wasOpenOnPointerDown=false;hide();return}isPopoverOpen(menu)?hide():show()};
+    trigger.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')wasOpenOnPointerDown=isPopoverOpen(menu);if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();show();const items=[...menu.querySelectorAll('button:not(:disabled)')];if(e.key==='Home')items[0]?.focus();if(e.key==='End')items.at(-1)?.focus()}};
     menu.onkeydown=e=>{
       if(e.key==='Escape'){e.preventDefault();hide(true);return}
       if(e.key==='Tab'){hide();return}
@@ -146,7 +147,7 @@
         e.preventDefault();const next=e.key==='Home'?0:e.key==='End'?items.length-1:(index+(e.key==='ArrowDown'?1:-1)+items.length)%items.length;items[next]?.focus();
       }
     };
-    menu.addEventListener('toggle',()=>{if(!menu.matches(':popover-open')){trigger.setAttribute('aria-expanded','false');if(openMenu===menu)openMenu=null}});
+    menu.addEventListener('toggle',()=>{if(!isPopoverOpen(menu)){menu.__vhOpen=false;trigger.setAttribute('aria-expanded','false');if(openMenu===menu)openMenu=null}});
     select.addEventListener('change',sync);select.form?.addEventListener('reset',()=>queueMicrotask(sync));
     select.labels?.forEach(label=>label.addEventListener('click',e=>{e.preventDefault();trigger.focus()}));
     selects.set(select,{sync,menu,shell});sync();
@@ -163,19 +164,19 @@
     input.removeAttribute('list');input.setAttribute('role','combobox');input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-expanded','false');
     const menu=document.createElement('div');menu.className='select-menu';menu.popover='auto';menu.id=`suggestions-${++sequence}`;menu.setAttribute('role','listbox');menu.setAttribute('aria-label',input.getAttribute('aria-label')||input.labels?.[0]?.textContent.trim()||'建议');input.setAttribute('aria-controls',menu.id);
     (input.closest('dialog')||document.body).append(menu);suggestions.set(input,menu);
-    function hide(){if(menu.matches(':popover-open'))menu.hidePopover()}
+    function hide(){if(isPopoverOpen(menu))menu.hidePopover();menu.__vhOpen=false}
     function show(){
       const values=[...new Set([...list.options].map(o=>o.value))].filter(v=>v.toLowerCase().includes(input.value.toLowerCase())).slice(0,30);
       if(!values.length){hide();return}
       if(openMenu&&openMenu!==menu)openMenu.hidePopover();
       menu.replaceChildren();values.forEach(value=>{const option=document.createElement('button');option.type='button';option.setAttribute('role','option');option.setAttribute('aria-selected',String(value===input.value));option.textContent=value;option.onclick=()=>{input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));hide();input.focus()};menu.append(option)});
-      if(!menu.matches(':popover-open'))menu.showPopover();openMenu=menu;input.setAttribute('aria-expanded','true');
+      if(!isPopoverOpen(menu))menu.showPopover();menu.__vhOpen=true;openMenu=menu;input.setAttribute('aria-expanded','true');
       const r=input.getBoundingClientRect();openAnchor={element:input,left:r.left,top:r.top};const width=Math.min(Math.max(r.width,190),innerWidth-24);menu.style.width=`${width}px`;menu.style.left=`${Math.max(12,Math.min(r.left,innerWidth-width-12))}px`;const height=menu.getBoundingClientRect().height;menu.style.top=`${r.bottom+height+8>innerHeight?Math.max(12,r.top-height-6):r.bottom+6}px`;
     }
     input.addEventListener('input',show);input.addEventListener('click',show);
-    input.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){e.preventDefault();show();menu.querySelector('button')?.focus()}if(e.key==='Escape'&&menu.matches(':popover-open')){e.preventDefault();hide()}});
+    input.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){e.preventDefault();show();menu.querySelector('button')?.focus()}if(e.key==='Escape'&&isPopoverOpen(menu)){e.preventDefault();hide()}});
     menu.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();hide();input.focus()}else if(e.key==='Tab')hide();else if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();const items=[...menu.children],index=items.indexOf(document.activeElement);items[(index+(e.key==='ArrowDown'?1:-1)+items.length)%items.length]?.focus()}});
-    menu.addEventListener('toggle',()=>{if(!menu.matches(':popover-open')){input.setAttribute('aria-expanded','false');if(openMenu===menu)openMenu=null}});
+    menu.addEventListener('toggle',()=>{if(!isPopoverOpen(menu)){menu.__vhOpen=false;input.setAttribute('aria-expanded','false');if(openMenu===menu)openMenu=null}});
   }
   function schedule(){if(!scheduled){scheduled=true;requestAnimationFrame(refresh)}}
   function observe(root){if(roots.has(root))return;roots.add(root);new MutationObserver(schedule).observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','selected','value']});refresh()}

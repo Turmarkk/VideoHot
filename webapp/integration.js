@@ -480,7 +480,7 @@ function showContextPopover(anchor, actions){
     btn.onclick=()=>{railContextMenu.hidePopover();act.onClick();};
     railContextMenu.append(btn);
   }
-  if(railContextMenu.matches(':popover-open'))railContextMenu.hidePopover();
+  try{if(railContextMenu.matches(':popover-open'))railContextMenu.hidePopover()}catch(e){try{railContextMenu.hidePopover()}catch(_){}}
   railContextMenu.showPopover();
   const r=anchor.getBoundingClientRect(), w=Math.max(156, railContextMenu.getBoundingClientRect().width);
   railContextMenu.style.width=`${w}px`;

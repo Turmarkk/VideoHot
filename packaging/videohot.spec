@@ -100,7 +100,7 @@ hiddenimports = [
 ]
 if MAC:
     hiddenimports += [
-        "macos_app", "wx_helper_macos",
+        "macos_app", "wechat_finder", "wx_helper_macos",
         "webview.platforms.cocoa", "AppKit", "WebKit", "PyObjCTools.AppHelper",
     ]
 else:
@@ -154,5 +154,8 @@ if MAC:
             "CFBundleShortVersionString": VERSION,
             "CFBundleVersion": VERSION,
             "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
+            # Packaged Python may not find a usable CA bundle; point stdlib ssl/http.client
+            # (used by the Channels helper to reach upstream) at the macOS system roots.
+            "LSEnvironment": {"SSL_CERT_FILE": "/etc/ssl/cert.pem"},
         },
     )
