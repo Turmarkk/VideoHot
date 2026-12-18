@@ -38,6 +38,18 @@ VideoHot macOS 原生客户端支持 **macOS 14 及以上**（Apple 芯片 `arm6
 | **代理接管与防断网** | 随助手托管本地代理 | 仅操作当前活跃网卡：<br>• 未开第三方代理时自动使用 **PAC 定向分流**（`http://127.0.0.1:2025/proxy.pac`），99.9% 流量直连；<br>• 检测到 Clash / Shadowrocket / V2Ray 等代理时，自动**级联转发回原代理**；若原代理关闭自动回退直连不断网；<br>• 退出（`⌘Q`）或停止助手自动还原原代理；意外崩溃重启时也会自动检测并修复残留代理；设置页同时提供「仅本地监听（不改系统代理）」高级模式供手动配置 Clash 规则 |
 | **证书安装** | 首次通过 UAC 安装 | 调用 `security add-trusted-cert` 弹出原生钥匙串 / 触控 ID 确认框写入登录钥匙串（非交互会话自动在终端给出 `sudo` 命令兜底） |
 
+### 连不上视频号时的排查顺序
+
+1. **确认视频号没有被微信 4.2+ 的原生页面接管**：微信 4.2 及以上版本默认用原生页面渲染视频号（账号的 `engineConfig.json` 中 `featureSwitch.handleFinder=true`），此时 `channels.weixin.qq.com` 网页不会加载，助手也就无法注入。请按 `⌘Q` 完全退出微信，在「连接与设置 → 视频号」点击「一键修复视频号」，再重新打开微信与视频号窗口。
+2. **清掉微信内置浏览器的旧页面缓存**：如果此前打开过视频号，微信 WebView 可能缓存了修复前的旧页面，新开的视频号窗口会直接读缓存而不经过助手代理。按 `⌘Q` 完全退出微信后执行下面的命令（把缓存目录改名备份，微信重开时会自动重建），再重新打开微信与视频号：
+   ```sh
+   for d in ~/Library/Containers/com.tencent.xinWeChat/Data/Documents/app_data/radium/web/profiles/multitab_*/Cache/Cache_Data; do
+     [ -d "$d" ] && mv "$d" "$d.bak"
+   done
+   ```
+   确认连接恢复正常后，可以把生成的 `Cache_Data.bak` 目录删掉。
+3. **看助手日志定位**：日志位于 `~/Library/Application Support/VideoHot/logs/wx_helper_macos.log`。如果出现 `CERTIFICATE_VERIFY_FAILED ... unable to get local issuer certificate`，说明打包版没有找到可用的系统根证书，请先升级到包含相关修复的版本；如果助手 Hub 的客户端数一直为 0，回到第 1、2 步检查。
+
 ---
 
 ## 3. 数据目录、MCP 与软件更新
